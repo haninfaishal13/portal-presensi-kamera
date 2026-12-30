@@ -75,13 +75,18 @@
   const params = new URLSearchParams(window.location.search);
   const nonce = params.get('nonce') || '';
   const parentOriginParam = params.get('parentOrigin') || '';
-  const allowedParentHosts = ['script.google.com', 'script.googleusercontent.com', 'haninfaishal13.github.io'];
   let parentOrigin = '';
   let stream = null;
   let watchId = null;
   let position = null;
   let photoDataUrl = '';
   const $ = (id) => document.getElementById(id);
+
+  function isAllowedParentHost(hostname) {
+  return hostname === 'script.google.com' ||
+    hostname === 'script.googleusercontent.com' ||
+    /^[a-z0-9-]+-script\.googleusercontent\.com$/i.test(hostname);
+  }
 
   function showError(message) {
     $('pageError').textContent = message;
@@ -258,7 +263,11 @@
     }
     try {
       const parentUrl = new URL(parentOriginParam);
-      if (parentUrl.protocol !== 'https:' || !allowedParentHosts.includes(parentUrl.hostname)) throw new Error('Origin aplikasi induk tidak diizinkan.');
+      if (
+        parentUrl.protocol !== 'https:' || 
+        parentUrl.port !== '' || 
+        isAllowedParentHost(parentUrl.hostname)
+      ) throw new Error('Origin aplikasi induk tidak diizinkan.');
       parentOrigin = parentUrl.origin;
     } catch (error) {
       showError(error.message || 'Origin aplikasi induk tidak valid.');
