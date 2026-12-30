@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f7fb">
+  <title>Kamera Presensi</title>
+  <style>
+    :root { --brand:#2457d6; --ink:#172033; --muted:#758097; --line:#e7eaf1; --page:#f5f7fb; --success:#16845b; --success-bg:#eaf8f1; --warning:#a45b00; --warning-bg:#fff5e5; --danger:#c33d48; --danger-bg:#fff0f1; font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:var(--page); color:var(--ink); }
+    .page { width:min(100% - 28px, 760px); margin:0 auto; padding:22px 0 34px; }
+    header { display:flex; align-items:center; gap:12px; margin-bottom:20px; }
+    .logo { width:42px; height:42px; border-radius:13px; background:var(--brand); color:white; display:grid; place-items:center; font-weight:800; font-size:19px; }
+    header h1 { margin:0; font-size:17px; letter-spacing:-.3px; }
+    header p { margin:4px 0 0; color:var(--muted); font-size:11px; }
+    .card { background:white; border:1px solid var(--line); border-radius:15px; padding:16px; margin-bottom:14px; box-shadow:0 4px 18px rgba(25,42,80,.04); }
+    .card h2 { font-size:13px; margin:0 0 12px; }
+    .camera { background:#101827; border-radius:11px; overflow:hidden; aspect-ratio:4/3; position:relative; display:grid; place-items:center; }
+    video, .preview { width:100%; height:100%; object-fit:cover; position:absolute; inset:0; }
+    .placeholder { color:#aab5c8; text-align:center; padding:20px; max-width:290px; line-height:1.6; font-size:11px; }
+    .placeholder strong { display:block; color:#e6ebf4; font-size:13px; margin-bottom:5px; }
+    .hidden { display:none!important; }
+    .actions { display:flex; gap:9px; margin-top:13px; }
+    button { border:0; padding:12px 15px; border-radius:10px; font:inherit; font-size:12px; font-weight:650; cursor:pointer; }
+    button:disabled { opacity:.45; cursor:not-allowed; }
+    .primary { background:var(--brand); color:#fff; flex:1; }
+    .secondary { background:#eef1f6; color:#354158; flex:1; }
+    .status { border-radius:10px; background:#f5f7fb; padding:12px; display:flex; gap:10px; color:#58647a; font-size:11px; line-height:1.5; }
+    .status.good { background:var(--success-bg); color:var(--success); }
+    .status.bad { background:var(--danger-bg); color:var(--danger); }
+    .status.warn { background:var(--warning-bg); color:var(--warning); }
+    .status strong { display:block; font-size:11px; }
+    .status small { display:block; font-size:10px; margin-top:3px; opacity:.88; }
+    .details { display:grid; grid-template-columns:1fr 1fr; gap:9px; margin-top:12px; }
+    .detail { padding:10px; border:1px solid #eff1f5; border-radius:9px; }
+    .detail small { display:block; color:var(--muted); font-size:9px; margin-bottom:4px; }
+    .detail strong { font-size:11px; font-variant-numeric:tabular-nums; }
+    .notice { padding:12px; border-radius:9px; background:#eef4ff; color:#31569c; font-size:11px; line-height:1.55; margin-bottom:14px; }
+    .error { background:var(--danger-bg); color:var(--danger); }
+    .footer { text-align:center; color:#9aa3b3; font-size:10px; margin-top:18px; }
+    @media(max-width:480px) { .page { width:min(100% - 20px,760px); padding-top:14px; } .card { padding:12px; } .actions { flex-direction:column; } }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header><div class="logo">P</div><div><h1>Kamera Presensi</h1><p>Validasi kamera dan lokasi perangkat</p></div></header>
+    <div id="pageError" class="notice error hidden"></div>
+    <div class="notice">Pastikan kamera menghadap wajah Anda. Foto hanya diambil ketika tombol capture ditekan dan akan dikirim kembali ke Portal Presensi setelah dikompres maksimal 500 KB.</div>
+    <section class="card">
+      <h2>Preview kamera</h2>
+      <div class="camera">
+        <div id="placeholder" class="placeholder"><strong>Kamera belum diaktifkan</strong>Tekan tombol aktifkan untuk meminta izin kamera dan GPS.</div>
+        <video id="video" autoplay playsinline muted class="hidden"></video>
+        <img id="preview" class="preview hidden" alt="Pratinjau foto presensi">
+      </div>
+      <div class="actions" id="actions"><button id="startBtn" class="primary">Aktifkan Kamera & Lokasi</button></div>
+    </section>
+    <section class="card">
+      <h2>Status lokasi</h2>
+      <div id="locationStatus" class="status"><span>◎</span><div><strong>Menunggu GPS</strong><small>Izinkan akses lokasi pada browser.</small></div></div>
+      <div class="details">
+        <div class="detail"><small>Latitude</small><strong id="lat">-</strong></div>
+        <div class="detail"><small>Longitude</small><strong id="lng">-</strong></div>
+        <div class="detail"><small>Jarak ke kantor</small><strong id="distance">-</strong></div>
+        <div class="detail"><small>Akurasi GPS</small><strong id="accuracy">-</strong></div>
+      </div>
+    </section>
+    <div class="footer">Portal Presensi · Kamera berjalan pada halaman HTTPS terpisah.</div>
+  </main>
+<script>
+  'use strict';
+  const OFFICE = { lat: -6.187393108125965, lng: 106.82501995626728, radius: 1000 };
+  const MAX_BYTES = 500 * 1024;
+  const params = new URLSearchParams(window.location.search);
+  const nonce = params.get('nonce') || '';
+  const parentOriginParam = params.get('parentOrigin') || '';
+  const allowedParentHosts = ['script.google.com', 'script.googleusercontent.com'];
+  let parentOrigin = '';
+  let stream = null;
+  let watchId = null;
+  let position = null;
+  let photoDataUrl = '';
+  const $ = (id) => document.getElementById(id);
+
+  function showError(message) {
+    $('pageError').textContent = message;
+    $('pageError').classList.remove('hidden');
+    sendToParent('PRESENSI_CAMERA_ERROR', { message: message });
+  }
+  function sendToParent(type, data) {
+    if (!window.opener || !parentOrigin || !nonce) return;
+    window.opener.postMessage(Object.assign({ type: type, nonce: nonce }, data || {}), parentOrigin);
+  }
+  function setStatus(kind, title, description) {
+    const box = $('locationStatus');
+    box.className = 'status' + (kind ? ' ' + kind : '');
+    box.innerHTML = '<span>' + (kind === 'good' ? '✓' : kind === 'bad' ? '!' : '◎') + '</span><div><strong></strong><small></small></div>';
+    box.querySelector('strong').textContent = title;
+    box.querySelector('small').textContent = description;
+  }
+  function distanceMeters(lat1, lon1, lat2, lon2) {
+    const rad = (n) => n * Math.PI / 180;
+    const dLat = rad(lat2 - lat1), dLon = rad(lon2 - lon1);
+    const a = Math.sin(dLat/2)**2 + Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLon/2)**2;
+    return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+  }
+  function updateLocation(positionObject) {
+    const coords = positionObject.coords;
+    const distance = distanceMeters(coords.latitude, coords.longitude, OFFICE.lat, OFFICE.lng);
+    position = {
+      latitude: Number(coords.latitude), longitude: Number(coords.longitude),
+      accuracy: Number(coords.accuracy || 0), distanceMeters: distance, capturedAt: Date.now()
+    };
+    $('lat').textContent = position.latitude.toFixed(6);
+    $('lng').textContent = position.longitude.toFixed(6);
+    $('distance').textContent = Math.round(distance).toLocaleString('id-ID') + ' m';
+    $('accuracy').textContent = '±' + Math.round(position.accuracy) + ' m';
+    if (distance <= OFFICE.radius) setStatus('good', 'Lokasi memenuhi radius presensi', 'Jarak ' + Math.round(distance) + ' meter dari kantor. Tombol capture dapat digunakan.');
+    else setStatus('bad', 'Di luar radius kantor', 'Jarak ' + Math.round(distance) + ' meter. Capture dinonaktifkan hingga berada dalam radius 1 km.');
+    sendToParent('PRESENSI_LOCATION', position);
+    updateCaptureButton();
+  }
+  function updateCaptureButton() {
+    const button = $('captureBtn');
+    if (!button) return;
+    const inRange = position && position.distanceMeters <= OFFICE.radius;
+    const fresh = position && (Date.now() - position.capturedAt) < 120000;
+    button.disabled = !stream || !inRange || !fresh;
+    if (!position) button.textContent = 'Menunggu GPS';
+    else if (!inRange) button.textContent = 'Di luar radius kantor';
+    else button.textContent = photoDataUrl ? 'Ambil Ulang Foto' : 'Capture';
+  }
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+  function canvasToBlob(canvas, quality) {
+    return new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', quality));
+  }
+  async function compressFrame() {
+    const video = $('video');
+    const width = video.videoWidth, height = video.videoHeight;
+    if (!width || !height) throw new Error('Frame kamera belum siap. Coba kembali.');
+    let scale = Math.min(1, 1600 / Math.max(width, height));
+    const qualities = [0.88,0.82,0.76,0.70,0.64,0.58,0.52];
+    for (let attempt=0; attempt<8; attempt++) {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(width * scale));
+      canvas.height = Math.max(1, Math.round(height * scale));
+      canvas.getContext('2d', {alpha:false}).drawImage(video, 0, 0, canvas.width, canvas.height);
+      for (const quality of qualities) {
+        const blob = await canvasToBlob(canvas, quality);
+        if (blob && blob.size <= MAX_BYTES) return await blobToDataUrl(blob);
+      }
+      scale *= 0.82;
+    }
+    throw new Error('Foto tidak dapat dikompres menjadi maksimal 500 KB. Silakan ambil ulang.');
+  }
+  async function startDevices() {
+    $('startBtn').disabled = true;
+    $('startBtn').textContent = 'Mengaktifkan perangkat...';
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Browser tidak mendukung akses kamera. Gunakan Chrome/Safari versi terbaru.');
+      if (!navigator.geolocation) throw new Error('Browser tidak mendukung geolokasi.');
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: {ideal:1280}, height: {ideal:960} }, audio:false });
+      $('video').srcObject = stream;
+      $('video').classList.remove('hidden');
+      $('placeholder').classList.add('hidden');
+      await $('video').play();
+      $('actions').innerHTML = '<button id="captureBtn" class="primary" disabled>Menunggu GPS</button>';
+      $('captureBtn').addEventListener('click', capturePhoto);
+      setStatus('', 'Meminta lokasi perangkat...', 'Pastikan GPS/lokasi aktif dan berikan izin browser.');
+      watchId = navigator.geolocation.watchPosition(updateLocation, function (error) {
+        let message = 'Tidak dapat membaca lokasi perangkat.';
+        if (error.code === 1) message = 'Izin lokasi ditolak. Ubah izin lokasi browser menjadi Allow.';
+        if (error.code === 2) message = 'Posisi perangkat tidak tersedia. Pastikan GPS/lokasi aktif.';
+        if (error.code === 3) message = 'Permintaan lokasi melewati batas waktu. Coba kembali.';
+        position = null;
+        setStatus('bad', 'Lokasi belum terverifikasi', message);
+        updateCaptureButton();
+        sendToParent('PRESENSI_CAMERA_ERROR', {message: message});
+      }, { enableHighAccuracy:true, maximumAge:0, timeout:20000 });
+      sendToParent('PRESENSI_CAMERA_READY', {});
+    } catch (error) {
+      $('startBtn').disabled = false;
+      $('startBtn').textContent = 'Coba Aktifkan Kembali';
+      showError(error.message || 'Kamera atau lokasi gagal diaktifkan.');
+    }
+  }
+  async function capturePhoto() {
+    if (!position || position.distanceMeters > OFFICE.radius || (Date.now() - position.capturedAt) > 120000) return;
+    const button = $('captureBtn');
+    button.disabled = true;
+    button.textContent = 'Memproses foto...';
+    try {
+      photoDataUrl = await compressFrame();
+      $('preview').src = photoDataUrl;
+      $('preview').classList.remove('hidden');
+      $('video').classList.add('hidden');
+      $('actions').innerHTML = '<button id="retakeBtn" class="secondary">Ambil Ulang</button><button id="usePhotoBtn" class="primary">Gunakan Foto Ini</button>';
+      $('retakeBtn').addEventListener('click', function () {
+        photoDataUrl = '';
+        $('preview').src = '';
+        $('preview').classList.add('hidden');
+        $('video').classList.remove('hidden');
+        $('actions').innerHTML = '<button id="captureBtn" class="primary">Capture</button>';
+        $('captureBtn').addEventListener('click', capturePhoto);
+        updateCaptureButton();
+      });
+      $('usePhotoBtn').addEventListener('click', sendPhoto);
+    } catch (error) {
+      button.disabled = false;
+      updateCaptureButton();
+      showError(error.message);
+    }
+  }
+  function sendPhoto() {
+    if (!photoDataUrl || !position || position.distanceMeters > OFFICE.radius) return;
+    sendToParent('PRESENSI_PHOTO_CAPTURED', {
+      photoDataUrl: photoDataUrl,
+      latitude: position.latitude,
+      longitude: position.longitude,
+      accuracy: position.accuracy,
+      distanceMeters: position.distanceMeters
+    });
+    $('actions').innerHTML = '<button class="primary" disabled>Foto berhasil dikirim</button>';
+    setStatus('good', 'Foto dikirim ke Portal Presensi', 'Kembali ke tab Portal Presensi untuk menekan Submit kehadiran.');
+    stopDevices();
+  }
+  function stopDevices() {
+    if (watchId !== null && navigator.geolocation) {
+      try { navigator.geolocation.clearWatch(watchId); } catch (e) {}
+      watchId = null;
+    }
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
+      stream = null;
+    }
+  }
+  window.addEventListener('pagehide', stopDevices);
+  window.setInterval(updateCaptureButton, 10000);
+
+  (function initialize() {
+    if (!window.opener) {
+      showError('Halaman kamera harus dibuka melalui tombol dari Portal Presensi. Tutup tab ini lalu kembali ke aplikasi.');
+      $('startBtn').disabled = true;
+      return;
+    }
+    if (!nonce) {
+      showError('Sesi kamera tidak memiliki nonce yang valid. Buka ulang dari Portal Presensi.');
+      $('startBtn').disabled = true;
+      return;
+    }
+    try {
+      const parentUrl = new URL(parentOriginParam);
+      if (parentUrl.protocol !== 'https:' || !allowedParentHosts.includes(parentUrl.hostname)) throw new Error('Origin aplikasi induk tidak diizinkan.');
+      parentOrigin = parentUrl.origin;
+    } catch (error) {
+      showError(error.message || 'Origin aplikasi induk tidak valid.');
+      $('startBtn').disabled = true;
+      return;
+    }
+    $('startBtn').addEventListener('click', startDevices);
+    sendToParent('PRESENSI_CAMERA_READY', {});
+  })();
+</script>
+</body>
+</html>
