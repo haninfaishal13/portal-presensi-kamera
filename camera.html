@@ -264,10 +264,7 @@
     try {
       const parentUrl = new URL(parentOriginParam);
       if (
-        parentUrl.protocol !== 'https:' || 
-        parentUrl.port !== '' || 
-        isAllowedParentHost(parentUrl.hostname)
-      ) throw new Error('Origin aplikasi induk tidak diizinkan.');
+        parentUrl.protocol !== 'https:' || parentUrl.port !== '' || isAllowedParentHost(parentUrl.hostname)) throw new Error('Origin aplikasi induk tidak diizinkan.');
       parentOrigin = parentUrl.origin;
     } catch (error) {
       showError(error.message || 'Origin aplikasi induk tidak valid.');
