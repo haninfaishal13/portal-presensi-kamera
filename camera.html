@@ -68,7 +68,7 @@
       </div>
     </section>
     <div class="footer">Portal Presensi · Kamera berjalan pada halaman HTTPS terpisah.</div>
-    <div class="version" id="version-app"></div>
+    <div class="version" id="version-app">1.0.1-dev</div>
   </main>
 <script>
   'use strict';
@@ -82,7 +82,6 @@
   let watchId = null;
   let position = null;
   let photoDataUrl = '';
-  let version = '1.0.1';
   const $ = (id) => document.getElementById(id);
 
   function isAllowedParentHost(hostname) {
@@ -172,7 +171,6 @@
   async function startDevices() {
     $('startBtn').disabled = true;
     $('startBtn').textContent = 'Mengaktifkan perangkat...';
-    document.getElementById('version-app').textContent = version;
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('Browser tidak mendukung akses kamera. Gunakan Chrome/Safari versi terbaru.');
       if (!navigator.geolocation) throw new Error('Browser tidak mendukung geolokasi.');
@@ -268,7 +266,7 @@
     try {
       const parentUrl = new URL(parentOriginParam);
       if (
-        parentUrl.protocol !== 'https:' || parentUrl.port !== '' || isAllowedParentHost(parentUrl.hostname)) throw new Error('Origin aplikasi induk tidak diizinkan.');
+        parentUrl.protocol !== 'https:' || parentUrl.port !== '' || !isAllowedParentHost(parentUrl.hostname)) throw new Error('Origin aplikasi induk tidak diizinkan.');
       parentOrigin = parentUrl.origin;
     } catch (error) {
       showError(error.message || 'Origin aplikasi induk tidak valid.');
