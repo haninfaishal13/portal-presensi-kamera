@@ -37,9 +37,10 @@
     .detail small { display:block; color:var(--muted); font-size:9px; margin-bottom:4px; }
     .detail strong { font-size:11px; font-variant-numeric:tabular-nums; }
     .notice { padding:12px; border-radius:9px; background:#eef4ff; color:#31569c; font-size:11px; line-height:1.55; margin-bottom:14px; }
+    .return-actions { margin-top:12px; }
+    .return-actions button { width:100%; }
     .error { background:var(--danger-bg); color:var(--danger); }
     .footer { text-align:center; color:#9aa3b3; font-size:10px; margin-top:18px; }
-    .version { text-align: right; color:#9aa3b3; font-size:10px; margin-top:18px; }
     @media(max-width:480px) { .page { width:min(100% - 20px,760px); padding-top:14px; } .card { padding:12px; } .actions { flex-direction:column; } }
   </style>
 </head>
@@ -48,6 +49,7 @@
     <header><div class="logo">P</div><div><h1>Kamera Presensi</h1><p>Validasi kamera dan lokasi perangkat</p></div></header>
     <div id="pageError" class="notice error hidden"></div>
     <div class="notice">Pastikan kamera menghadap wajah Anda. Foto hanya diambil ketika tombol capture ditekan dan akan dikirim kembali ke Portal Presensi setelah dikompres maksimal 500 KB.</div>
+    <div class="notice" id="distanceHelp">Jika lokasi berada di luar radius 1 km, tombol Capture tidak dapat digunakan. Kamu tidak perlu melakukan tindakan lain: tekan <strong>Kembali ke Portal Presensi</strong> untuk kembali. Sesi login tetap aktif selama belum melewati 15 menit tanpa aktivitas.</div>
     <section class="card">
       <h2>Preview kamera</h2>
       <div class="camera">
@@ -66,9 +68,9 @@
         <div class="detail"><small>Jarak ke kantor</small><strong id="distance">-</strong></div>
         <div class="detail"><small>Akurasi GPS</small><strong id="accuracy">-</strong></div>
       </div>
+      <div class="return-actions"><button id="backToPortalBtn" class="secondary" type="button">Kembali ke Portal Presensi</button></div>
     </section>
     <div class="footer">Portal Presensi · Kamera berjalan pada halaman HTTPS terpisah.</div>
-    <div class="version" id="version-app">1.0.1-dev</div>
   </main>
 <script>
   'use strict';
@@ -77,18 +79,18 @@
   const params = new URLSearchParams(window.location.search);
   const nonce = params.get('nonce') || '';
   const parentOriginParam = params.get('parentOrigin') || '';
+  function isAllowedParentHost(hostname) {
+    return hostname === 'script.google.com' ||
+      hostname === 'script.googleusercontent.com' ||
+      /^[a-z0-9-]+-script\.googleusercontent\.com$/i.test(hostname);
+  }
   let parentOrigin = '';
   let stream = null;
   let watchId = null;
   let position = null;
   let photoDataUrl = '';
+  let lastActivitySentAt = 0;
   const $ = (id) => document.getElementById(id);
-
-  function isAllowedParentHost(hostname) {
-  return hostname === 'script.google.com' ||
-    hostname === 'script.googleusercontent.com' ||
-    /^[a-z0-9-]+-script\.googleusercontent\.com$/i.test(hostname);
-  }
 
   function showError(message) {
     $('pageError').textContent = message;
@@ -99,6 +101,15 @@
     if (!window.opener || !parentOrigin || !nonce) return;
     window.opener.postMessage(Object.assign({ type: type, nonce: nonce }, data || {}), parentOrigin);
   }
+  function notifyParentActivity() {
+    const now = Date.now();
+    if (now - lastActivitySentAt < 3000) return;
+    lastActivitySentAt = now;
+    sendToParent('PRESENSI_CAMERA_ACTIVITY', {});
+  }
+  ['pointerdown', 'keydown', 'touchstart', 'mousemove'].forEach((eventName) => {
+    document.addEventListener(eventName, notifyParentActivity, { passive: true });
+  });
   function setStatus(kind, title, description) {
     const box = $('locationStatus');
     box.className = 'status' + (kind ? ' ' + kind : '');
@@ -124,7 +135,7 @@
     $('distance').textContent = Math.round(distance).toLocaleString('id-ID') + ' m';
     $('accuracy').textContent = '±' + Math.round(position.accuracy) + ' m';
     if (distance <= OFFICE.radius) setStatus('good', 'Lokasi memenuhi radius presensi', 'Jarak ' + Math.round(distance) + ' meter dari kantor. Tombol capture dapat digunakan.');
-    else setStatus('bad', 'Di luar radius kantor', 'Jarak ' + Math.round(distance) + ' meter. Capture dinonaktifkan hingga berada dalam radius 1 km.');
+    else setStatus('bad', 'Di luar radius kantor', 'Jarak ' + Math.round(distance) + ' meter. Capture tidak dapat digunakan. Tekan Kembali ke Portal Presensi; kamu tidak perlu login ulang selama sesi belum melewati 15 menit tanpa aktivitas.');
     sendToParent('PRESENSI_LOCATION', position);
     updateCaptureButton();
   }
@@ -239,6 +250,27 @@
     setStatus('good', 'Foto dikirim ke Portal Presensi', 'Kembali ke tab Portal Presensi untuk menekan Submit kehadiran.');
     stopDevices();
   }
+  function returnToPortal() {
+    const outsideRadius = !position || position.distanceMeters > OFFICE.radius;
+    sendToParent('PRESENSI_CAMERA_CANCELLED', { reason: outsideRadius ? 'OUT_OF_RADIUS' : 'USER_RETURN' });
+    stopDevices();
+    const button = $('backToPortalBtn');
+    if (button) { button.disabled = true; button.textContent = 'Kembali ke Portal Presensi...'; }
+    try {
+      if (window.opener && !window.opener.closed) window.opener.focus();
+      window.close();
+    } catch (error) {
+      // Sebagian browser menolak window.close; halaman tetap menampilkan instruksi kembali.
+    }
+    window.setTimeout(function () {
+      if (!window.closed && button) {
+        button.disabled = false;
+        button.textContent = 'Tutup tab kamera dan kembali ke Portal Presensi';
+        setStatus('warn', 'Kamera siap ditutup', 'Browser tidak mengizinkan halaman menutup tab secara otomatis. Tutup tab ini atau gunakan tombol Back browser. Sesi Portal Presensi tetap tersimpan selama belum idle 15 menit.');
+      }
+    }, 400);
+  }
+
   function stopDevices() {
     if (watchId !== null && navigator.geolocation) {
       try { navigator.geolocation.clearWatch(watchId); } catch (e) {}
@@ -265,8 +297,7 @@
     }
     try {
       const parentUrl = new URL(parentOriginParam);
-      if (
-        parentUrl.protocol !== 'https:' || parentUrl.port !== '' || !isAllowedParentHost(parentUrl.hostname)) throw new Error('Origin aplikasi induk tidak diizinkan.');
+      if (parentUrl.protocol !== 'https:' || parentUrl.port !== '' || !isAllowedParentHost(parentUrl.hostname)) throw new Error('Origin aplikasi induk tidak diizinkan.');
       parentOrigin = parentUrl.origin;
     } catch (error) {
       showError(error.message || 'Origin aplikasi induk tidak valid.');
@@ -274,6 +305,7 @@
       return;
     }
     $('startBtn').addEventListener('click', startDevices);
+    $('backToPortalBtn').addEventListener('click', returnToPortal);
     sendToParent('PRESENSI_CAMERA_READY', {});
   })();
 </script>
